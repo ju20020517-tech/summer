@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>속초, 그해 여름</title>
+<style>
+:root{color-scheme:light;--ink:#243b31;--paper:#fffaf0;--accent:#315a49}
+*{box-sizing:border-box}
+body{margin:0;background:#efe8d7;color:var(--ink);font:16px/1.6 system-ui,sans-serif}
+main{max-width:1040px;margin:auto;padding:30px 24px 48px}
+header{display:flex;align-items:end;justify-content:space-between;gap:12px;margin-bottom:14px}
+h1,h2,p{margin:0}
+h1{font:700 clamp(30px,6vw,52px)/1.2 Georgia,serif;letter-spacing:-.07em}
+h2{font-size:1.26rem}
+#clock{font-weight:700;text-align:right}
+canvas{display:block;width:100%;aspect-ratio: 2 / 1;background:#88bac4;image-rendering:pixelated}
+figure{position:relative;margin:0;border-radius:20px;overflow:hidden;box-shadow:0 13px 33px #42362321}
+figcaption{position:absolute;left:16px;bottom:16px;background:#fff9e8;color:var(--ink);padding:5px 13px;border-radius:8px;font-weight:700}
+.layout{display:grid;grid-template-columns:1.65fr 1fr;gap:14px;margin-top:16px}
+section,aside{padding:20px;background:var(--paper);border:1px solid #dcd2ba;border-radius:14px}
+#story{margin:5px 0 16px;min-height:3.2em}
+#choices{display:flex;flex-wrap:wrap;gap:8px}
+button{font:inherit;font-weight:700;cursor:pointer;border:1px solid #7b9688;border-radius:9px;background:#edf0e1;color:#243b31;padding:9px 13px}
+button:hover{background:#dae7d4}
+button:focus-visible{outline:3px solid #406fb0;outline-offset:2px}
+#journal{padding:0;list-style:none;margin:8px 0 0;font-size:.92rem;max-height:17rem;overflow:auto}
+#journal li{padding:6px 0;border-bottom:1px solid #eae0cb}
+#journal strong{margin-right:6px}
+@media(max-width:650px){main{padding:20px 14px}.layout{grid-template-columns:1fr}header{align-items:center}#clock{font-size:.85rem}}
+</style>
+<main>
+<header><h1>속초, 그해 여름</h1><p id="clock"></p></header>
+<figure><canvas id="scene" width="400" height="200" aria-hidden="true"></canvas><figcaption id="place"></figcaption></figure>
+<div class="layout">
+<section aria-label="오늘의 이야기"><div aria-live="polite"><h2 id="heading"></h2><p id="story"></p></div><div id="choices"></div></section>
+<aside><h2>방학 일기</h2><ul id="journal"></ul></aside>
+</div>
+</main>
+<script>
+const places = {
+  stream: { name: '속초해변', action: '속초해변 가기', memories: [
+    ['줄무늬 조개', '파도가 물러난 자리에 줄무늬 조개껍데기가 남았다.'],
+    ['차가운 파도', '튜브를 안고 물에 들어갔다. 발끝부터 천천히 바다에 익숙해졌다.'],
+    ['모래 위의 이름', '젖은 모래에 이름을 쓰자 파도가 끝 글자부터 지웠다.'],
+  ] },
+  hill: { name: '학교 운동장', action: '학교 운동장 가기', memories: [
+    ['등나무 그늘', '등나무 아래 벤치에 앉아 친구와 소다맛 얼음과자를 반씩 나눠 먹었다.'],
+    ['빈 운동장', '모래 위에 운동화 자국을 남기며 골대까지 달렸다.'],
+    ['창가의 내 자리', '복도를 지나가며 유리창 너머로 내 책상을 찾았다.'],
+  ] },
+  shop: { name: '동네 도서관', action: '도서관 들르기', memories: [
+    ['창 너머 수국', '창가에서 바다 생물 도감을 펼쳤다. 창밖에 보라색 수국이 한가득이었다.'],
+    ['종이배 책갈피', '빌린 책 사이에서 지난 독자가 남긴 종이배를 발견했다.'],
+    ['파란 도장', '책을 반납하고 여름 독서 카드에 세 번째 도장을 받았다.'],
+  ] },
+  alley: { name: '청호동 골목', action: '청호동 골목 걷기', memories: [
+    ['갯배 타는 곳', '내리막길에서 만난 아주머니가 아바이마을 갯배 타는 곳을 알려 주셨다.'],
+    ['담벼락의 고양이', '돌담 위에서 치즈 고양이가 느릿느릿 꼬리를 흔들었다.'],
+    ['바다에서 온 바람', '골목 끝에서 바람이 불어 왔다. 고개를 들자 갈매기 두 마리가 지나갔다.'],
+  ] },
+};
+const dates = ['6일 (목)', '7일 (금)', '8일 (토)'];
+const times = ['아침', '한낮', '늦은 오후', '저녁'];
+const saveKey = 'sokcho-summer-2015-v1';
+const newGame = () => ({ day: 1, turn: 0, place: 'home', entries: [], done: false });
+
+function load() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(saveKey));
+    if (saved && Number.isInteger(saved.day) && saved.day >= 1 && saved.day <= 3 &&
+        Number.isInteger(saved.turn) && saved.turn >= 0 && saved.turn <= 3 &&
+        Array.isArray(saved.entries) && (saved.place === 'home' || Object.hasOwn(places, saved.place))) {
+      return saved;
+    }
+  } catch {}
+  return newGame();
+}
+
+let game = load();
+const $ = (id) => document.getElementById(id);
+const ctx = $('scene').getContext('2d');
+
+function rect(x, y, w, h, color) {
+  ctx.fillStyle = color;
+  ctx.fillRect(x, y, w, h);
+}
+
+function shape(points, color) {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  points.forEach(([x, y], i) => i ? ctx.lineTo(x, y) : ctx.moveTo(x, y));
+  ctx.closePath();
+  ctx.fill();
+}
+
+function tree(x, y, size) {
+  const s = size;
+  rect(x, y - 27*s, 5*s, 27*s, '#594b35');
+  rect(x-15*s, y-34*s, 32*s, 14*s, '#2e5a48');
+  rect(x-10*s, y-43*s, 24*s, 13*s, '#376d52');
+  rect(x-5*s, y-47*s, 15*s, 6*s, '#57865a');
+  rect(x-13*s, y-34*s, 13*s, 4*s, '#678d57');
+}
+
+function house(x, y, shop) {
+  rect(x, y, 90, 52, '#e7c892');
+  rect(x, y+44, 90, 8, '#a98159');
+  shape([[x-9,y+1],[x+11,y-25],[x+81,y-25],[x+100,y+1]], shop ? '#9b523c' : '#4c6060');
+  rect(x-7, y, 105, 4, '#394c46');
+  rect(x+10, y+15, 24, 18, '#536d67');
+  rect(x+21, y+15, 2, 18, '#e7c892');
+  rect(x+56,y+13,20,39,'#745141');
+  rect(x+70,y+34,3,3,'#edc279');
+  if (shop) {
+    rect(x+9,y+5,28,8,'#eee0b3');
+    for(let i=0;i<4;i++) rect(x+9+i*8,y+5,4,8,'#ae634e');
+  }
+}
+
+function draw() {
+  const dusk = game.turn === 3;
+  rect(0,0,400,200,dusk ? '#edaa86' : '#8fcbd1');
+  rect(0,54,400,46,dusk ? '#f2c196' : '#aedadd');
+  rect(313,24,24,24,'#fff0b8');
+  rect(310,29,30,14,'#fff0b8');
+  for(const [x,y] of [[31,35],[131,25],[238,53]]) {
+    rect(x,y,46,5,'#fff1d6');
+    rect(x+9,y-5,23,5,'#fff1d6');
+  }
+  shape([[0,110],[0,83],[28,76],[57,50],[79,52],[135,91],[198,60],[220,65],[250,91],[306,72],[363,49],[400,70],[400,115]],dusk ? '#8a8079' : '#648f87');
+  shape([[0,109],[42,99],[88,81],[116,83],[159,102],[208,92],[242,83],[280,102],[325,97],[361,79],[400,90],[400,130],[0,130]],'#557b61');
+  rect(0,113,400,87,dusk ? '#8f8953' : '#92a762');
+  shape([[0,142],[60,125],[128,120],[209,128],[296,109],[400,118],[400,160],[0,181]],'#799554');
+  if (game.place === 'stream' || game.place === 'alley') {
+    rect(0,105,400,95,dusk ? '#637f94' : '#548ea9');
+    for (let i=0;i<36;i++) rect((i*61)%400,108+(i*13)%85,9+i%17,1,'#a0cbd1');
+    if (game.place === 'stream') {
+      shape([[0,133],[130,153],[252,181],[400,198],[400,200],[0,200]],'#e6d3a5');
+      shape([[0,132],[130,152],[252,180],[400,197],[272,187],[133,155],[0,136]],'#e7efe1');
+      rect(309,99,4,19,'#f4e7d4');
+      rect(307,98,8,3,'#ad6651');
+    } else {
+      for (let i=0;i<22;i++) {
+        const h = 7+i*11%15;
+        rect(i*17,111-h,13,h,'#ded5c2');
+        rect(i*17+2,115-h,8,1,'#927b79');
+      }
+      shape([[0,146],[163,121],[202,122],[400,147],[400,200],[0,200]],'#aaa098');
+      shape([[84,200],[171,124],[196,124],[275,200]],'#77777e');
+      house(0,128,false);
+      house(286,124,true);
+      rect(104,63,4,104,'#777269');
+      rect(103,147,6,12,'#cb9c55');
+      shape([[0,36],[106,68],[175,106],[106,70]],'#55545c');
+    }
+  } else {
+    rect(0,135,400,65,game.place === 'hill' ? '#c9ab83' : '#b2a899');
+    if (game.place === 'home') {
+      rect(153,78,108,76,'#ddc9af');
+      house(160,101,false);
+      rect(151,101,112,4,'#64766f');
+      for(let x=8;x<390;x+=13) rect(x,153,8,5,'#a27d6b');
+    } else {
+      const library = game.place === 'shop';
+      rect(68,63,264,75,library ? '#d1c6b8' : '#b97862');
+      for(let row=0;row<3;row++) {
+        for(let x=78;x<322;x+=20) {
+          rect(x,73+row*19,15,10,'#536d80');
+          rect(x+7,73+row*19,1,10,'#bab7aa');
+        }
+      }
+      rect(178,110,43,28,'#4b656c');
+      if (library) {
+        for(let step=0;step<5;step++) rect(177-step*5,138+step*3,46+step*10,3,'#c6bcb5');
+        for(let i=0;i<40;i++) rect(26+i*29%118,138+i*13%23,4,3,i%2 ? '#9676b4' : '#c9afd2');
+      } else {
+        rect(271,147,46,2,'#f2e5d2');
+        rect(271,147,2,22,'#f2e5d2');
+        rect(315,147,2,22,'#f2e5d2');
+        for(let i=0;i<9;i++) rect(273+i*5,149,1,19,'#e5cfad');
+        for(let i=0;i<23;i++) rect(6+i*7%93,118+i*11%18,3,7,'#a783b4');
+      }
+    }
+    for(const [x,y,size] of [[17,142,1],[54,135,.8],[361,147,1.2],[391,140,.8]]) tree(x,y,size);
+  }
+  rect(121,158,14,3,'#677d4d');
+  rect(123,141,9,8,'#e3ac76');
+  rect(122,138,11,5,'#4a423a');
+  rect(124,149,8,8,'#f2dfab');
+  rect(123,156,4,5,'#435c61');
+  rect(129,156,4,5,'#435c61');
+  if(dusk) rect(0,0,400,200,'#613b6026');
+}
+
+function addChoice(label, action) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.textContent = label;
+  button.addEventListener('click', () => {
+    action();
+    render();
+    $('choices').querySelector('button')?.focus();
+  });
+  $('choices').append(button);
+}
+
+function visit(key) {
+  const place = places[key];
+  const seen = game.entries.filter((entry) => entry.key === key).length;
+  const [title, story] = place.memories[seen % place.memories.length];
+  game.entries.push({ key, day: game.day, title, story });
+  game.place = key;
+  game.turn++;
+}
+
+function render() {
+  const lastEntry = game.entries.at(-1);
+  $('clock').textContent = `2015년 8월 ${dates[game.day - 1]} · ${times[game.turn]}`;
+  $('place').textContent = places[game.place]?.name ?? '교동 우리 집';
+  $('choices').replaceChildren();
+  if (game.done) {
+    $('heading').textContent = '일기장 속 속초';
+    $('story').textContent = `교동 집 베란다에서 멀리 설악산을 바라봤다. 책상 위 일기장에 여름 추억 ${new Set(game.entries.map((entry) => entry.title)).size}개가 남았다.`;
+    addChoice('새 방학 시작', () => { game = newGame(); });
+  } else if (game.turn === 3) {
+    $('heading').textContent = '여름밤';
+    $('story').textContent = `${lastEntry.story} 해가 지고 집집마다 불이 켜졌다.`;
+    addChoice(game.day === 3 ? '일기 덮기' : '다음 날로', () => {
+      game.place = 'home';
+      if (game.day === 3) {
+        game.done = true;
+      } else {
+        game.day++;
+        game.turn = 0;
+      }
+    });
+  } else {
+    $('heading').textContent = game.turn ? lastEntry.title : '오늘은 어디로 갈까?';
+    $('story').textContent = game.turn ? lastEntry.story :
+      game.day === 1 ? '교동 집 베란다에서 언니가 빨래를 널고 있다. 운동화를 신고 현관문을 열었다.' :
+      '현관 앞에 둔 운동화가 말랐다. 오늘도 일기장을 챙겨 집을 나선다.';
+    for (const [key, place] of Object.entries(places)) {
+      const visitedToday = game.entries.some((entry) => entry.day === game.day && entry.key === key);
+      if (!visitedToday) addChoice(place.action, () => visit(key));
+    }
+  }
+  const entries = game.entries.map((entry) => {
+    const item = document.createElement('li');
+    const day = document.createElement('strong');
+    day.textContent = `8/${entry.day + 5}`;
+    item.append(day, entry.title);
+    return item;
+  });
+  if (!entries.length) {
+    const empty = document.createElement('li');
+    empty.textContent = '하루에 세 곳을 골라 다녀오면 일기에 추억이 쌓여.';
+    entries.push(empty);
+  }
+  $('journal').replaceChildren(...entries);
+  draw();
+  try { localStorage.setItem(saveKey, JSON.stringify(game)); } catch {}
+}
+
+render();
+</script>
+</html>
